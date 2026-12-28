@@ -78,8 +78,21 @@ async def _lifespan(_app: FastAPI):
     sim_runs.stop_all()
 
 
+# Without this, browsers may go on using an old copy for days, even when the page is reloaded.
+REVALIDATE = {"Cache-Control": "no-cache"}
+
+
+class PageFiles(StaticFiles):
+    """Static files that the browser checks for a newer version each time it uses them."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(REVALIDATE)
+        return response
+
+
 app = FastAPI(title="NAIP flight planner", lifespan=_lifespan)
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/static", PageFiles(directory=STATIC), name="static")
 
 _pool = ThreadPoolExecutor(max_workers=4)
 _jobs: dict[str, dict] = {}
@@ -88,7 +101,7 @@ _jobs_lock = threading.Lock()
 
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers=REVALIDATE)
 
 
 @app.get("/api/config")

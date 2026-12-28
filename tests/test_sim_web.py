@@ -420,6 +420,14 @@ def test_every_field_explains_itself_on_hover(client):
     assert fields.count > 20 and not fields.missing, fields.missing
 
 
+def test_browsers_ask_for_newer_page_files_each_time(client):
+    for path in ("/", "/static/app.js", "/static/style.css", "/static/compare.html"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-cache", path
+    again = client.get("/static/app.js", headers={"If-None-Match": client.get("/static/app.js").headers["etag"]})
+    assert again.status_code == 304 and again.headers["cache-control"] == "no-cache"
+
+
 def test_cache_job_says_how_much_of_the_route_it_had_to_fetch(client):
     m = mission()
     cells = client.post("/api/plan/check", json=m).json()

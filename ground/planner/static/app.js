@@ -16,9 +16,15 @@ const IMAGERY = {
 };
 const planDate = () => ($("imagery").value === "sentinel2" && $("imagery_date").value) || null;
 const dateQuery = (name) => (name === "sentinel2" && planDate() ? `&date=${planDate()}` : "");
-const imageryUrl = (name, v) => `/api/tiles/{z}/{x}/{y}.png?imagery=${name}${dateQuery(name)}&v=${v}`;
+// Browsers keep tiles for a minute, so their address changes whenever cells arrive.
+const tilesFrom = Object.fromEntries(Object.keys(IMAGERY).map((name) => [name, Date.now()]));
+const imageryUrl = (name) => `/api/tiles/{z}/{x}/{y}.png?imagery=${name}${dateQuery(name)}&v=${tilesFrom[name]}`;
 const imageryLayers = Object.fromEntries(Object.entries(IMAGERY).map(([name, i]) => [name,
-  L.tileLayer(imageryUrl(name, 0), { minZoom: IMAGERY_MIN_ZOOM, maxZoom: 20, maxNativeZoom: i.maxNativeZoom, attribution: i.attribution })]));
+  L.tileLayer(imageryUrl(name), { minZoom: IMAGERY_MIN_ZOOM, maxZoom: 20, maxNativeZoom: i.maxNativeZoom, attribution: i.attribution })]));
+function cellsArrived(name) {
+  tilesFrom[name] = Date.now();
+  imageryLayers[name].setUrl(imageryUrl(name));
+}
 const cellsLayer = L.geoJSON(null, { style: { color: "#888", weight: 1, fill: false, dashArray: "2 3" } });
 L.control.layers({ "OpenStreetMap": osm, "Esri imagery": esri }, { "Cache cells": cellsLayer }).addTo(map);
 
@@ -69,7 +75,7 @@ function loadMission(m) {
   $("imagery").value = m.imagery || "naip";
   $("imagery_date").value = m.imagery_date || "";
   $("imagery_date_box").hidden = $("imagery").value !== "sentinel2";
-  imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2", 0));
+  imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2"));
   showImagery($("imagery").value);
   refreshRegions();
   wps = m.waypoints;
@@ -113,7 +119,7 @@ $("clear").onclick = () => { wps = []; redraw(); };
 [...FIELDS, "hfov_deg", "end_action"].forEach((f) => ($(f).onchange = check));
 function planImageryChanged() {
   $("imagery_date_box").hidden = $("imagery").value !== "sentinel2";
-  imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2", 0));
+  imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2"));
   showImagery($("imagery").value);
   refreshRegions();
   check();
@@ -207,7 +213,7 @@ async function refreshImagery(cached) {
 
 $("cache").onclick = async () => {
   $("cache").disabled = true;
-  const name = $("imagery").value, layer = imageryLayers[name];
+  const name = $("imagery").value;
   try {
     let job = await (await api("/api/cache/jobs", { method: "POST", body: JSON.stringify(mission()) })).json();
     $("progress").hidden = false;
@@ -219,12 +225,12 @@ $("cache").onclick = async () => {
       $("ptext").textContent = `${now.done} / ${now.total} new ${now === job ? "" : "Sentinel-2 "}cells`;
       await new Promise((r) => setTimeout(r, 1000));
       job = await (await api(`/api/cache/jobs/${job.id}`)).json();
-      if (job.done !== shown) layer.setUrl(imageryUrl(name, job.done));
-      if (job.clear.done !== shownClear) imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2", job.clear.done));
+      if (job.done !== shown) cellsArrived(name);
+      if (job.clear.done !== shownClear) cellsArrived("sentinel2");
     }
     $("bar").style.width = "100%";
-    if (job.total) layer.setUrl(imageryUrl(name, Date.now()));
-    if (job.clear.total) imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2", Date.now()));
+    if (job.total) cellsArrived(name);
+    if (job.clear.total) cellsArrived("sentinel2");
     const notes = [];
     if (job.no_coverage.length) {
       notes.push(`${job.no_coverage.length} cells have no ${IMAGERY[name].label} coverage` + (name === "naip" ? "; Sentinel-2 may" : ""));
