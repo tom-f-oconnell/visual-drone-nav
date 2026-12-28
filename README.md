@@ -31,7 +31,8 @@ touching cells, saying whether it has NAIP, Sentinel-2 or both. Click one to go 
    corridor touches: the band extending the corridor half-width to each side of the route.
    Reads are windowed range requests against the Planetary Computer COGs, so only
    the needed pixels are fetched. Cells are kept in `data/naip/` and `data/sentinel2/`
-   and reused across missions. The button names the imagery's date.
+   and reused across missions. The button names the imagery's date. A NAIP plan also
+   gets the newest clear Sentinel-2 of its route, so the map can show both.
 3. **Run simulation** flies the route GPS-denied and shows the flight live in 3D,
    then the error statistics. Choose another NAIP year as the camera imagery for a
    realistic result: with the map's own imagery the matching is too easy. That
@@ -301,7 +302,8 @@ pytest tests
   It also compares flights that differ in any setting, from stored results and
   older run formats, and reruns them.
 * `test_sentinel2.py` checks clouds are kept out of cached cells, that each imagery
-  and date has its own cache, tiles and bundles, that a coarse map only matches from
+  and date has its own cache, tiles and bundles, that caching NAIP adds clear
+  Sentinel-2 without needing it, that a coarse map only matches from
   high enough, how clouds follow altitude, and flies a Sentinel-2 map with a camera
   seeing NAIP and under clouds.
 * `test_regions.py` checks how cached cells group into regions, which imagery each

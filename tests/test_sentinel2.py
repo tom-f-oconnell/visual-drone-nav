@@ -336,6 +336,44 @@ def test_passes_keep_their_clouds_and_a_year_counts_all_of_them(dated_client):
         assert src.count == 4 and (src.read(1) == 240).mean() > 0.9 and (src.read(4) == 9).mean() > 0.9
 
 
+def test_caching_naip_adds_clear_sentinel2_for_the_map(dated_client, monkeypatch):
+    import planner.app
+
+    client, library = dated_client, planner.app.library
+    m = {**plan("naip"), "name": "naip_and_clear", "corridor_m": 100}
+    cells = Mission.model_validate(m).required_cells()
+    clear = library.clear()
+    for cell in cells:  # other tests share this cache
+        clear.path(cell).unlink(missing_ok=True)
+
+    # The plan's own imagery is all it needs: failing to get the rest is reported apart from it.
+    fetch = CellCache.fetch
+
+    def refused(cache, cell, force=False):
+        if cache is clear:
+            raise OSError("no network")
+        return fetch(cache, cell, force)
+
+    monkeypatch.setattr(CellCache, "fetch", refused)
+    job = cache_route(client, m)
+    assert job["errors"] == [] and job["done"] == job["total"]
+    assert job["clear"]["total"] == job["clear"]["done"] == len(job["clear"]["errors"]) == len(cells) > 0
+    assert client.post("/api/plan/check", json=m).json()["cached"] == len(cells)
+    assert client.post("/api/export", json=m).status_code == 200
+    monkeypatch.undo()
+
+    # Again, with NAIP already there: only what is missing, and the map then has it.
+    job = cache_route(client, m)
+    assert job["total"] == 0 and job["clear"] == {"total": len(cells), "done": len(cells), "errors": [], "no_coverage": []}
+    assert all(clear.has(c) for c in cells)
+    shown = client.get("/api/cache/cells", params={"imagery": "sentinel2"}).json()["features"]
+    assert {c.key for c in cells} <= {f["properties"]["key"] for f in shown}
+    assert cache_route(client, m)["clear"]["total"] == 0
+
+    # A Sentinel-2 plan has nothing to add: that is its own imagery.
+    assert cache_route(client, plan())["clear"]["total"] == 0
+
+
 def test_clouds_hide_and_shadows_dim(tmp_path):
     from planner.clouds import SHADOW_GAIN, overlay
 

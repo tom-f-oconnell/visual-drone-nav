@@ -257,7 +257,8 @@ map can match:
 * Each cell uses the newest of up to 16 passes under 20% cloud, with the scene
   classification (SCL) keeping cloud, shadow and snow out, filled from older passes. If
   all of them are cloudy over a pixel the newest is used, as a hole in the map is
-  worse. Cells stay as first downloaded; delete `data/sentinel2/` to refresh them.
+  worse. Cells stay as first downloaded, which can be when a NAIP plan was cached, as
+  that adds them for the map to show. Delete `data/sentinel2/` to refresh them.
 * A cell takes about 0.03 MB against about 5 MB for NAIP, and a 20-cell route about
   17 s against 50 s to download.
 

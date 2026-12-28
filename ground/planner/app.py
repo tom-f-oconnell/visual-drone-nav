@@ -237,19 +237,24 @@ def export_bundle(mission: Mission):
 
 
 # Imagery cache ---------------------------------------------------------------
-def _fetch_cell(job: dict, cell_cache: CellCache, cell: Cell):
+def _counts(cells: list[Cell]) -> dict:
+    return {"total": len(cells), "done": 0, "errors": [], "no_coverage": []}
+
+
+def _fetch_cell(job: dict, counts: dict, cell_cache: CellCache, cell: Cell):
     if job["cancel"]:
         return
     try:
         path = cell_cache.fetch(cell)
         with _jobs_lock:
-            job["done"] += 1
+            counts["done"] += 1
             if path is None:
-                job["no_coverage"].append(cell.key)
+                counts["no_coverage"].append(cell.key)
     except Exception as exc:  # noqa: BLE001  keep going, report per cell
+        log.warning("could not download %s to %s: %s", cell.key, cell_cache.dir.name, exc)
         with _jobs_lock:
-            job["done"] += 1
-            job["errors"].append(f"{cell.key}: {exc}")
+            counts["done"] += 1
+            counts["errors"].append(f"{cell.key}: {exc}")
 
 
 def _keep_last_pass(job: dict, mission: Mission, route_cells: list[Cell], pool: ThreadPoolExecutor):
@@ -264,12 +269,13 @@ def _keep_last_pass(job: dict, mission: Mission, route_cells: list[Cell], pool: 
         log.warning("could not keep the last Sentinel-2 pass: %s", exc)
 
 
-def _run_job(job_id: str, cell_cache: CellCache, cells: list[Cell], mission: Mission, route_cells: list[Cell]):
+def _run_job(job_id: str, cell_cache: CellCache, cells: list[Cell], clear_cells: list[Cell], mission: Mission, route_cells: list[Cell]):
     job = _jobs[job_id]
     # Fetches are latency bound (NAIP on Planetary Computer is stored in West
     # Europe), so several cells in flight at once is much faster.
     with ThreadPoolExecutor(max_workers=FETCH_THREADS) as pool:
-        list(pool.map(lambda c: _fetch_cell(job, cell_cache, c), cells))
+        list(pool.map(lambda c: _fetch_cell(job, job, cell_cache, c), cells))
+        list(pool.map(lambda c: _fetch_cell(job, job["clear"], library.clear(), c), clear_cells))
         if not job["cancel"]:
             _keep_last_pass(job, mission, route_cells, pool)
     job["state"] = "cancelled" if job["cancel"] else "finished"
@@ -277,15 +283,20 @@ def _run_job(job_id: str, cell_cache: CellCache, cells: list[Cell], mission: Mis
 
 @app.post("/api/cache/jobs")
 def start_cache_job(mission: Mission):
+    """Download the plan's imagery for its route and, for a NAIP plan, then clear Sentinel-2 for the map to show.
+
+    The Sentinel-2 has its own counts, under "clear", as the plan does not need it.
+    """
     if not mission.waypoints:
         raise HTTPException(400, "no waypoints")
     plan_cache = sim_runs.plan_cache(mission)
     route_cells = mission.required_cells()
     cells = [c for c in route_cells if not plan_cache.has(c)]
+    clear_cells = [] if mission.imagery == "sentinel2" else [c for c in route_cells if not library.clear().has(c)]
     job_id = uuid.uuid4().hex[:8]
-    _jobs[job_id] = {"id": job_id, "state": "running", "route_cells": len(route_cells), "total": len(cells), "done": 0,
-                     "errors": [], "no_coverage": [], "cancel": False, "kept_pass": None}
-    _pool.submit(_run_job, job_id, plan_cache, cells, mission, route_cells)
+    _jobs[job_id] = {"id": job_id, "state": "running", "route_cells": len(route_cells), **_counts(cells),
+                     "clear": _counts(clear_cells), "cancel": False, "kept_pass": None}
+    _pool.submit(_run_job, job_id, plan_cache, cells, clear_cells, mission, route_cells)
     return _jobs[job_id]
 
 

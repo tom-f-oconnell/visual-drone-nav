@@ -212,23 +212,30 @@ $("cache").onclick = async () => {
     let job = await (await api("/api/cache/jobs", { method: "POST", body: JSON.stringify(mission()) })).json();
     $("progress").hidden = false;
     while (job.state === "running") {
-      const shown = job.done;
-      $("bar").style.width = `${job.total ? (100 * job.done) / job.total : 100}%`;
-      $("ptext").textContent = `${job.done} / ${job.total} new cells`;
+      const shown = job.done, shownClear = job.clear.done;
+      // A NAIP plan's cells are followed by clear Sentinel-2, for the map to show.
+      const now = job.done === job.total && job.clear.total ? job.clear : job;
+      $("bar").style.width = `${now.total ? (100 * now.done) / now.total : 100}%`;
+      $("ptext").textContent = `${now.done} / ${now.total} new ${now === job ? "" : "Sentinel-2 "}cells`;
       await new Promise((r) => setTimeout(r, 1000));
       job = await (await api(`/api/cache/jobs/${job.id}`)).json();
       if (job.done !== shown) layer.setUrl(imageryUrl(name, job.done));
+      if (job.clear.done !== shownClear) imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2", job.clear.done));
     }
     $("bar").style.width = "100%";
     if (job.total) layer.setUrl(imageryUrl(name, Date.now()));
+    if (job.clear.total) imageryLayers.sentinel2.setUrl(imageryUrl("sentinel2", Date.now()));
     const notes = [];
     if (job.no_coverage.length) {
       notes.push(`${job.no_coverage.length} cells have no ${IMAGERY[name].label} coverage` + (name === "naip" ? "; Sentinel-2 may" : ""));
     }
     if (job.errors.length) notes.push(`${job.errors.length} errors (see server log)`);
-    const kept = job.route_cells - job.total;
-    $("ptext").textContent = notes.length ? notes.join("; ")
-      : job.total ? `Downloaded ${job.total} new, ${kept} already cached` : `All ${kept} cells already cached`;
+    const kept = job.route_cells - job.total, clear = job.clear;
+    const result = [notes.length ? notes.join("; ")
+      : job.total ? `Downloaded ${job.total} new, ${kept} already cached` : `All ${kept} cells already cached`];
+    const missing = clear.errors.length + clear.no_coverage.length;
+    if (clear.total) result.push(`Sentinel-2: ${clear.total - missing} new` + (missing ? `, ${missing} missing` : "") + (clear.errors.length ? " (see server log)" : ""));
+    $("ptext").textContent = result.join("\n");
     refreshCells();
     refreshRegions();
     check();
